@@ -1,0 +1,319 @@
+import React, { useState } from 'react';
+import { Button, Image, ScrollView, StyleSheet, Text, View, Alert, Platform } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
+
+export default function App() {
+  const [img, setImg] = useState(null);
+  const [json, setJson] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const pickImage = async () => {
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (status !== 'granted') {
+      Alert.alert('Permission needed', 'We need camera roll permissions!');
+      return;
+    }
+    const res = await ImagePicker.launchImageLibraryAsync({ 
+      quality: 0.7, 
+      allowsEditing: true, 
+      aspect: [4, 3] 
+    });
+    if (!res.canceled) setImg(res.assets[0].uri);
+  };
+
+  const takePhoto = async () => {
+    const { status } = await ImagePicker.requestCameraPermissionsAsync();
+    if (status !== 'granted') {
+      Alert.alert('Permission needed', 'We need camera permissions!');
+      return;
+    }
+    const res = await ImagePicker.launchCameraAsync({ 
+      quality: 0.7, 
+      allowsEditing: true, 
+      aspect: [4, 3] 
+    });
+    if (!res.canceled) setImg(res.assets[0].uri);
+  };
+
+  const scanCard = async () => {
+    if (!img) return;
+    setLoading(true);
+    try {
+      const formData = new FormData();
+      formData.append('card', {
+        uri: img,
+        type: 'image/jpeg',
+        name: 'card.jpg',
+      });
+
+      // Use your computer's LAN IP if testing on a real device!
+      const aiResponse = await fetch('http://192.168.1.9:4000/scan', {
+        method: 'POST',
+        body: formData,
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+
+      if (!aiResponse.ok) throw new Error('AI analysis failed');
+      const aiData = await aiResponse.json();
+      const components = aiData.components;
+      const cardType = aiData.card_type;
+      
+      console.log('AI Parsed components:', components);
+      console.log('Card type:', cardType);
+      
+      // Try multiple targeted search strategies using AI-parsed components
+      let card = null;
+      let searchAttempts = [];
+      
+      // Strategy 1: Use AI-extracted title with fuzzy search (most accurate)
+      if (components.title && components.title.length >= 3) {
+        const cleanTitle = components.title
+          .replace(/[^\w\s]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        
+        searchAttempts.push({
+          strategy: 'AI Title fuzzy search',
+          query: cleanTitle,
+          url: `https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(cleanTitle)}`
+        });
+      }
+      
+      // Strategy 2: Use title + mana cost for precise matching
+      if (components.title && components.title.length >= 3 && components.mana_cost) {
+        const cleanTitle = components.title
+          .replace(/[^\w\s]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        
+        searchAttempts.push({
+          strategy: 'Title + mana cost search',
+          query: `${cleanTitle} cmc:${components.cmc || components.mana_cost}`,
+          url: `https://api.scryfall.com/cards/search?q=${encodeURIComponent(`${cleanTitle} cmc:${components.cmc || components.mana_cost}`)}`
+        });
+      }
+      
+      // Strategy 3: Use title + card type for type-specific search
+      if (components.title && components.title.length >= 3 && cardType) {
+        const cleanTitle = components.title
+          .replace(/[^\w\s]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        
+        searchAttempts.push({
+          strategy: 'Title + type search',
+          query: `${cleanTitle} t:${cardType}`,
+          url: `https://api.scryfall.com/cards/search?q=${encodeURIComponent(`${cleanTitle} t:${cardType}`)}`
+        });
+      }
+      
+      // Strategy 4: Use type line + mana cost
+      if (components.type_line && components.mana_cost) {
+        const cleanTypeLine = components.type_line
+          .replace(/[^\w\s\-]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        
+        searchAttempts.push({
+          strategy: 'Type line + mana cost search',
+          query: `${cleanTypeLine} cmc:${components.cmc || components.mana_cost}`,
+          url: `https://api.scryfall.com/cards/search?q=${encodeURIComponent(`${cleanTypeLine} cmc:${components.cmc || components.mana_cost}`)}`
+        });
+      }
+      
+      // Strategy 5: Use oracle text keywords for search
+      if (components.oracle_text && components.oracle_text.length > 0) {
+        // Extract key words from oracle text
+        const keyWords = components.oracle_text
+          .split(' ')
+          .filter(word => word.length > 3)
+          .slice(0, 3)
+          .join(' ');
+        
+        if (keyWords.length > 0) {
+          searchAttempts.push({
+            strategy: 'Oracle text keywords search',
+            query: keyWords,
+            url: `https://api.scryfall.com/cards/search?q=${encodeURIComponent(keyWords)}`
+          });
+        }
+      }
+      
+      // Strategy 6: Use power/toughness if available
+      if (components.power_toughness && components.power_toughness.includes('/')) {
+        const [power, toughness] = components.power_toughness.split('/');
+        if (power && toughness) {
+          searchAttempts.push({
+            strategy: 'Power/toughness search',
+            query: `pow:${power} tou:${toughness}`,
+            url: `https://api.scryfall.com/cards/search?q=${encodeURIComponent(`pow:${power} tou:${toughness}`)}`
+          });
+        }
+      }
+      
+      // Strategy 7: Use colors if available
+      if (components.colors && components.colors.length > 0) {
+        searchAttempts.push({
+          strategy: 'Colors search',
+          query: `c:${components.colors}`,
+          url: `https://api.scryfall.com/cards/search?q=${encodeURIComponent(`c:${components.colors}`)}`
+        });
+      }
+      
+      // Execute search attempts
+      for (let attempt of searchAttempts) {
+        console.log(`\n--- ${attempt.strategy} ---`);
+        console.log('Query:', attempt.query);
+        console.log('URL:', attempt.url);
+        
+        try {
+          const response = await fetch(attempt.url);
+          console.log('Response status:', response.status);
+          
+          if (response.ok) {
+            const data = await response.json();
+            
+            if (attempt.url.includes('/cards/named')) {
+              // Direct card found
+              card = data;
+              console.log(`✅ Found card: ${card.name}`);
+              break;
+            } else if (attempt.url.includes('/cards/search')) {
+              // Search API result
+              if (data.data && data.data.length > 0) {
+                card = data.data[0];
+                console.log(`✅ Found card via search: ${card.name}`);
+                break;
+              } else {
+                console.log('❌ No results in search API');
+              }
+            }
+          } else {
+            console.log(`❌ HTTP ${response.status}: ${response.statusText}`);
+            if (response.status === 404) {
+              console.log('Card not found with this strategy');
+            }
+          }
+        } catch (error) {
+          console.log(`❌ Network error: ${error.message}`);
+        }
+      }
+      
+      if (!card) {
+        throw new Error(`No cards found after trying ${searchAttempts.length} search strategies. AI Title: "${components.title}", Type: "${cardType}"`);
+      }
+
+      setJson({
+        name: card.name,
+        mana_cost: card.mana_cost,
+        type_line: card.type_line,
+        oracle_text: card.oracle_text,
+        colors: card.colors,
+        color_identity: card.color_identity,
+        set_name: card.set_name,
+        collector_number: card.collector_number,
+        rarity: card.rarity,
+        artist: card.artist,
+        image_uris: card.image_uris,
+        ai_title: components.title,
+        ai_mana_cost: components.mana_cost,
+        ai_type_line: components.type_line,
+        ai_oracle_text: components.oracle_text,
+        ai_power_toughness: components.power_toughness,
+        ai_colors: components.colors,
+        ai_cmc: components.cmc,
+        search_attempts: searchAttempts.length
+      });
+    } catch (e) {
+      console.error('Scan error:', e);
+      Alert.alert('Error', `Could not identify card: ${e.message}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <ScrollView style={styles.container}>
+      {img && <Image source={{ uri: img }} style={styles.preview} />}
+      <View style={styles.buttonContainer}>
+        <Button title="Take Photo" onPress={takePhoto} />
+        <Button title="Pick from Gallery" onPress={pickImage} />
+      </View>
+      <Button 
+        title={loading ? "Scanning..." : "Scan Card"} 
+        onPress={scanCard} 
+        disabled={!img || loading} 
+      />
+      {json && (
+        <View style={styles.result}>
+          <Text style={styles.cardName}>{json.name}</Text>
+          <Text style={styles.cardType}>{json.type_line}</Text>
+          {json.oracle_text && (
+            <Text style={styles.cardText}>{json.oracle_text}</Text>
+          )}
+          <Text style={styles.ocrText}>AI Title: {json.ai_title}</Text>
+          <Text style={styles.ocrText}>AI Mana Cost: {json.ai_mana_cost}</Text>
+          <Text style={styles.ocrText}>AI Type: {json.ai_type_line}</Text>
+          <Text style={styles.ocrText}>AI Colors: {json.ai_colors}</Text>
+          <Text style={styles.ocrText}>AI CMC: {json.ai_cmc}</Text>
+          <Text style={styles.ocrText}>AI P/T: {json.ai_power_toughness}</Text>
+          <Text style={styles.ocrText}>Search Attempts: {json.search_attempts}</Text>
+        </View>
+      )}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { 
+    flex: 1, 
+    padding: 16, 
+    marginTop: 40, 
+    backgroundColor: '#f5f5f5' 
+  },
+  preview: { 
+    width: '100%', 
+    aspectRatio: 0.7, 
+    marginVertical: 12, 
+    borderRadius: 8, 
+    backgroundColor: '#fff' 
+  },
+  buttonContainer: { 
+    flexDirection: 'row', 
+    justifyContent: 'space-around', 
+    marginVertical: 10 
+  },
+  result: { 
+    marginTop: 20, 
+    backgroundColor: '#fff', 
+    padding: 16, 
+    borderRadius: 8, 
+    shadowColor: '#000', 
+    shadowOffset: { width: 0, height: 2 }, 
+    shadowOpacity: 0.1, 
+    shadowRadius: 4, 
+    elevation: 3 
+  },
+  cardName: { 
+    fontSize: 18, 
+    fontWeight: 'bold', 
+    marginBottom: 8, 
+    color: '#333' 
+  },
+  cardType: { 
+    fontSize: 14, 
+    color: '#666', 
+    marginBottom: 8 
+  },
+  cardText: { 
+    fontSize: 14, 
+    lineHeight: 20, 
+    marginBottom: 12, 
+    color: '#333' 
+  },
+  ocrText: { 
+    fontSize: 12, 
+    color: '#999', 
+    fontStyle: 'italic' 
+  }
+});
