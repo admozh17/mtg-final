@@ -65,6 +65,9 @@ export default function App() {
       let card = null;
       let searchAttempts = [];
       
+      console.log('\n🔍 === SCRYFALL API SEARCH STRATEGIES ===');
+      console.log('📋 Using Claude AI parsed components for targeted searches');
+      
       // Strategy 1: Use AI-extracted title with fuzzy search (most accurate)
       if (components.title && components.title.length >= 3) {
         const cleanTitle = components.title
@@ -160,15 +163,19 @@ export default function App() {
         });
       }
       
+      console.log(`📊 Generated ${searchAttempts.length} search strategies from Claude AI components`);
+      
       // Execute search attempts
-      for (let attempt of searchAttempts) {
-        console.log(`\n--- ${attempt.strategy} ---`);
-        console.log('Query:', attempt.query);
-        console.log('URL:', attempt.url);
+      for (let i = 0; i < searchAttempts.length; i++) {
+        const attempt = searchAttempts[i];
+        console.log(`\n🎯 --- Strategy ${i + 1}: ${attempt.strategy} ---`);
+        console.log('🔍 Query:', attempt.query);
+        console.log('🌐 URL:', attempt.url);
         
         try {
+          console.log('📡 Making Scryfall API request...');
           const response = await fetch(attempt.url);
-          console.log('Response status:', response.status);
+          console.log('📊 Response status:', response.status);
           
           if (response.ok) {
             const data = await response.json();
@@ -176,13 +183,16 @@ export default function App() {
             if (attempt.url.includes('/cards/named')) {
               // Direct card found
               card = data;
-              console.log(`✅ Found card: ${card.name}`);
+              console.log(`✅ Found card via fuzzy search: ${card.name}`);
+              console.log(`🎴 Card details: ${card.type_line} | ${card.mana_cost || 'No mana cost'}`);
               break;
             } else if (attempt.url.includes('/cards/search')) {
               // Search API result
               if (data.data && data.data.length > 0) {
                 card = data.data[0];
-                console.log(`✅ Found card via search: ${card.name}`);
+                console.log(`✅ Found card via search API: ${card.name}`);
+                console.log(`🎴 Card details: ${card.type_line} | ${card.mana_cost || 'No mana cost'}`);
+                console.log(`📊 Search returned ${data.data.length} results`);
                 break;
               } else {
                 console.log('❌ No results in search API');
@@ -191,7 +201,7 @@ export default function App() {
           } else {
             console.log(`❌ HTTP ${response.status}: ${response.statusText}`);
             if (response.status === 404) {
-              console.log('Card not found with this strategy');
+              console.log('🔍 Card not found with this strategy');
             }
           }
         } catch (error) {
@@ -200,8 +210,16 @@ export default function App() {
       }
       
       if (!card) {
+        console.log('\n❌ === ALL SEARCH STRATEGIES FAILED ===');
+        console.log(`🔍 Tried ${searchAttempts.length} different search approaches`);
+        console.log(`📋 Claude AI extracted title: "${components.title}"`);
+        console.log(`🎯 Card type: "${cardType}"`);
         throw new Error(`No cards found after trying ${searchAttempts.length} search strategies. AI Title: "${components.title}", Type: "${cardType}"`);
       }
+
+      console.log('\n🎉 === CARD SUCCESSFULLY IDENTIFIED ===');
+      console.log(`🏆 Final result: ${card.name}`);
+      console.log(`📊 Search attempts used: ${searchAttempts.length}`);
 
       setJson({
         name: card.name,
