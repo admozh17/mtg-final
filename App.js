@@ -165,37 +165,37 @@ export default function App() {
       
       console.log(`📊 Generated ${searchAttempts.length} search strategies from Claude AI components`);
       
-      // Execute search attempts
+      // Run all search strategies and aggregate results
+      const allResults = [];
+      const seenCardIds = new Set();
       for (let i = 0; i < searchAttempts.length; i++) {
         const attempt = searchAttempts[i];
         console.log(`\n🎯 --- Strategy ${i + 1}: ${attempt.strategy} ---`);
         console.log('🔍 Query:', attempt.query);
         console.log('🌐 URL:', attempt.url);
-        
         try {
           console.log('📡 Making Scryfall API request...');
           const response = await fetch(attempt.url);
           console.log('📊 Response status:', response.status);
-          
           if (response.ok) {
             const data = await response.json();
-            
+            let cards = [];
             if (attempt.url.includes('/cards/named')) {
               // Direct card found
-              card = data;
-              console.log(`✅ Found card via fuzzy search: ${card.name}`);
-              console.log(`🎴 Card details: ${card.type_line} | ${card.mana_cost || 'No mana cost'}`);
-              break;
+              cards = [data];
             } else if (attempt.url.includes('/cards/search')) {
-              // Search API result
               if (data.data && data.data.length > 0) {
-                card = data.data[0];
-                console.log(`✅ Found card via search API: ${card.name}`);
-                console.log(`🎴 Card details: ${card.type_line} | ${card.mana_cost || 'No mana cost'}`);
-                console.log(`📊 Search returned ${data.data.length} results`);
-                break;
+                cards = data.data;
+                console.log(`📊 Search returned ${cards.length} results`);
               } else {
                 console.log('❌ No results in search API');
+              }
+            }
+            // Add unique cards to allResults
+            for (const card of cards) {
+              if (!seenCardIds.has(card.id)) {
+                allResults.push(card);
+                seenCardIds.add(card.id);
               }
             }
           } else {
@@ -209,30 +209,75 @@ export default function App() {
         }
       }
       
-      if (!card) {
+      if (allResults.length === 0) {
         console.log('\n❌ === ALL SEARCH STRATEGIES FAILED ===');
         console.log(`🔍 Tried ${searchAttempts.length} different search approaches`);
         console.log(`📋 Claude AI extracted title: "${components.title}"`);
         console.log(`🎯 Card type: "${cardType}"`);
         throw new Error(`No cards found after trying ${searchAttempts.length} search strategies. AI Title: "${components.title}", Type: "${cardType}"`);
       }
-
-      console.log('\n🎉 === CARD SUCCESSFULLY IDENTIFIED ===');
-      console.log(`🏆 Final result: ${card.name}`);
-      console.log(`📊 Search attempts used: ${searchAttempts.length}`);
-
+      
+      // Score each card by how well it matches the Claude-extracted fields
+      function scoreCard(card) {
+        let score = 0;
+        // Title (fuzzy)
+        if (components.title && card.name && card.name.toLowerCase().replace(/[^a-z0-9]/g, '') === components.title.toLowerCase().replace(/[^a-z0-9]/g, '')) {
+          score += 3;
+        } else if (components.title && card.name && card.name.toLowerCase().includes(components.title.toLowerCase().split(' ')[0])) {
+          score += 1;
+        }
+        // Mana cost
+        if (components.mana_cost && card.mana_cost && card.mana_cost.replace(/[^A-Z0-9{}]/g, '') === components.mana_cost.replace(/[^A-Z0-9{}]/g, '')) {
+          score += 2;
+        }
+        // Type line
+        if (components.type_line && card.type_line && card.type_line.toLowerCase().includes(components.type_line.toLowerCase().split('—')[0].trim())) {
+          score += 2;
+        }
+        // Oracle text
+        if (components.oracle_text && card.oracle_text && card.oracle_text.toLowerCase().includes(components.oracle_text.toLowerCase().split(' ')[0])) {
+          score += 1;
+        }
+        // Power/toughness
+        if (components.power_toughness && card.power && card.toughness) {
+          const pt = `${card.power}/${card.toughness}`;
+          if (pt === components.power_toughness) score += 1;
+        }
+        // Colors
+        if (components.colors && card.colors && card.colors.join('') === components.colors) {
+          score += 1;
+        }
+        // CMC
+        if (components.cmc && card.cmc && Number(card.cmc) === Number(components.cmc)) {
+          score += 1;
+        }
+        return score;
+      }
+      
+      // Rank all results
+      allResults.forEach(card => { card._ai_score = scoreCard(card); });
+      allResults.sort((a, b) => b._ai_score - a._ai_score);
+      const bestCard = allResults[0];
+      
+      console.log(`\n🎉 === CARD MATCHING COMPLETE ===`);
+      console.log(`🏆 Best match: ${bestCard.name} (score: ${bestCard._ai_score})`);
+      console.log(`📊 Top 3 matches:`);
+      allResults.slice(0, 3).forEach((card, i) => {
+        console.log(`  ${i + 1}. ${card.name} | ${card.type_line} | ${card.mana_cost || 'No mana cost'} | Score: ${card._ai_score}`);
+      });
+      
       setJson({
-        name: card.name,
-        mana_cost: card.mana_cost,
-        type_line: card.type_line,
-        oracle_text: card.oracle_text,
-        colors: card.colors,
-        color_identity: card.color_identity,
-        set_name: card.set_name,
-        collector_number: card.collector_number,
-        rarity: card.rarity,
-        artist: card.artist,
-        image_uris: card.image_uris,
+        name: bestCard.name,
+        mana_cost: bestCard.mana_cost,
+        type_line: bestCard.type_line,
+        oracle_text: bestCard.oracle_text,
+        colors: bestCard.colors,
+        color_identity: bestCard.color_identity,
+        set_name: bestCard.set_name,
+        collector_number: bestCard.collector_number,
+        rarity: bestCard.rarity,
+        artist: bestCard.artist,
+        image_uris: bestCard.image_uris,
         ai_title: components.title,
         ai_mana_cost: components.mana_cost,
         ai_type_line: components.type_line,
@@ -240,7 +285,13 @@ export default function App() {
         ai_power_toughness: components.power_toughness,
         ai_colors: components.colors,
         ai_cmc: components.cmc,
-        search_attempts: searchAttempts.length
+        search_attempts: searchAttempts.length,
+        ai_top_matches: allResults.slice(0, 3).map(card => ({
+          name: card.name,
+          type_line: card.type_line,
+          mana_cost: card.mana_cost,
+          score: card._ai_score
+        }))
       });
     } catch (e) {
       console.error('Scan error:', e);
@@ -276,6 +327,18 @@ export default function App() {
           <Text style={styles.ocrText}>AI CMC: {json.ai_cmc}</Text>
           <Text style={styles.ocrText}>AI P/T: {json.ai_power_toughness}</Text>
           <Text style={styles.ocrText}>Search Attempts: {json.search_attempts}</Text>
+          {json.ai_top_matches && json.ai_top_matches.length > 1 && (
+            <View style={{ marginTop: 16 }}>
+              <Text style={{ fontWeight: 'bold', fontSize: 15, marginBottom: 4 }}>Top Matches:</Text>
+              {json.ai_top_matches.map((match, idx) => (
+                <View key={idx} style={{ marginBottom: 6 }}>
+                  <Text style={{ fontSize: 14 }}>{idx + 1}. {match.name}</Text>
+                  <Text style={{ fontSize: 12, color: '#666' }}>{match.type_line} {match.mana_cost ? '| ' + match.mana_cost : ''}</Text>
+                  <Text style={{ fontSize: 12, color: '#999' }}>Score: {match.score}</Text>
+                </View>
+              ))}
+            </View>
+          )}
         </View>
       )}
     </ScrollView>
