@@ -266,6 +266,64 @@ export default function App() {
         console.log(`  ${i + 1}. ${card.name} | ${card.type_line} | ${card.mana_cost || 'No mana cost'} | Score: ${card._ai_score}`);
       });
       
+      // Get all printings of the best match to find the exact artwork
+      console.log(`\n🖼️ === FINDING EXACT PRINTING ===`);
+      console.log(`🔍 Getting all printings of: ${bestCard.name}`);
+      
+      try {
+        const printingsResponse = await fetch(`https://api.scryfall.com/cards/search?q=!"${bestCard.name}" unique:prints`);
+        if (printingsResponse.ok) {
+          const printingsData = await printingsResponse.json();
+          const printings = printingsData.data || [];
+          console.log(`📚 Found ${printings.length} printings of ${bestCard.name}`);
+          
+          if (printings.length > 1) {
+            console.log(`🖼️ Comparing scanned image with ${printings.length} different artworks...`);
+            
+            // Send the scanned image and all printing images to backend for comparison
+            const imageComparisonData = {
+              scannedImage: img,
+              printings: printings.map(printing => ({
+                id: printing.id,
+                name: printing.name,
+                set_name: printing.set_name,
+                collector_number: printing.collector_number,
+                image_url: printing.image_uris?.normal || printing.image_uris?.small,
+                set_code: printing.set
+              }))
+            };
+            
+            const comparisonResponse = await fetch('http://192.168.1.9:4000/compare-images', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(imageComparisonData)
+            });
+            
+            if (comparisonResponse.ok) {
+              const comparisonResult = await comparisonResponse.json();
+              const bestPrinting = comparisonResult.best_match;
+              console.log(`🎯 Best printing match: ${bestPrinting.set_name} #${bestPrinting.collector_number} (similarity: ${comparisonResult.similarity_score})`);
+              
+              // Update the card with the specific printing details
+              bestCard.set_name = bestPrinting.set_name;
+              bestCard.collector_number = bestPrinting.collector_number;
+              bestCard.set = bestPrinting.set_code;
+              bestCard.image_uris = { normal: bestPrinting.image_url };
+              bestCard._exact_printing_found = true;
+              bestCard._similarity_score = comparisonResult.similarity_score;
+            } else {
+              console.log(`⚠️ Image comparison failed, using first printing`);
+            }
+          } else {
+            console.log(`📚 Only one printing found, using that`);
+          }
+        } else {
+          console.log(`⚠️ Failed to get printings, using original match`);
+        }
+      } catch (error) {
+        console.log(`❌ Error getting printings: ${error.message}`);
+      }
+      
       setJson({
         name: bestCard.name,
         mana_cost: bestCard.mana_cost,
@@ -291,7 +349,9 @@ export default function App() {
           type_line: card.type_line,
           mana_cost: card.mana_cost,
           score: card._ai_score
-        }))
+        })),
+        exact_printing_found: bestCard._exact_printing_found || false,
+        similarity_score: bestCard._similarity_score || null
       });
     } catch (e) {
       console.error('Scan error:', e);
@@ -337,6 +397,14 @@ export default function App() {
                   <Text style={{ fontSize: 12, color: '#999' }}>Score: {match.score}</Text>
                 </View>
               ))}
+            </View>
+          )}
+          {json.exact_printing_found && json.similarity_score !== null && (
+            <View style={{ marginTop: 16 }}>
+              <Text style={{ fontWeight: 'bold', fontSize: 15, marginBottom: 4 }}>Exact Printing Found:</Text>
+              <Text style={{ fontSize: 14 }}>Set: {json.set_name}</Text>
+              <Text style={{ fontSize: 14 }}>Collector Number: {json.collector_number}</Text>
+              <Text style={{ fontSize: 14 }}>Similarity Score: {json.similarity_score.toFixed(2)}%</Text>
             </View>
           )}
         </View>
