@@ -277,21 +277,55 @@ export default function App() {
           const printings = printingsData.data || [];
           console.log(`📚 Found ${printings.length} printings of ${bestCard.name}`);
           
+          // Debug: Log the first printing to see the structure
+          if (printings.length > 0) {
+            console.log('🔍 First printing structure:', JSON.stringify(printings[0], null, 2));
+          }
+          
           if (printings.length > 1) {
             console.log(`🖼️ Comparing scanned image with ${printings.length} different artworks...`);
             
+            // Convert the scanned image to base64 for comparison
+            console.log('🔄 Converting scanned image to base64...');
+            const scannedImageBase64 = await new Promise((resolve, reject) => {
+              const xhr = new XMLHttpRequest();
+              xhr.onload = function() {
+                const reader = new FileReader();
+                reader.onloadend = function() {
+                  const base64data = reader.result.split(',')[1]; // Remove data:image/jpeg;base64, prefix
+                  resolve(base64data);
+                };
+                reader.readAsDataURL(xhr.response);
+              };
+              xhr.onerror = reject;
+              xhr.open('GET', img);
+              xhr.responseType = 'blob';
+              xhr.send();
+            });
+            
+            console.log(`✅ Converted scanned image to base64, size: ${Math.round(scannedImageBase64.length / 1024)} KB`);
+            
             // Send the scanned image and all printing images to backend for comparison
+            const mappedPrintings = printings.map(printing => ({
+              id: printing.id,
+              name: printing.name,
+              set_name: printing.set_name,
+              collector_number: printing.collector_number,
+              image_url: printing.image_uris?.normal || printing.image_uris?.small || printing.image_uris?.png || '',
+              set_code: printing.set,
+              image_uris: printing.image_uris
+            }));
+            
+            console.log('🔍 Mapped printings for comparison:', mappedPrintings.map(p => ({
+              set_name: p.set_name,
+              collector_number: p.collector_number,
+              has_image_url: !!p.image_url,
+              image_url: p.image_url
+            })));
+            
             const imageComparisonData = {
-              scannedImageUri: img, // This is the file URI from the device
-              printings: printings.map(printing => ({
-                id: printing.id,
-                name: printing.name,
-                set_name: printing.set_name,
-                collector_number: printing.collector_number,
-                image_url: printing.image_uris?.normal || printing.image_uris?.small,
-                set_code: printing.set,
-                image_uris: printing.image_uris
-              }))
+              scannedImageBase64: scannedImageBase64, // Send base64 data instead of URI
+              printings: mappedPrintings
             };
             
             const comparisonResponse = await fetch('http://192.168.1.9:4000/compare-images', {
@@ -312,14 +346,21 @@ export default function App() {
               bestCard.image_uris = bestPrinting.image_uris;
               bestCard._exact_printing_found = true;
               bestCard._similarity_score = comparisonResult.similarity_score;
-              bestCard._all_printings = printings; // Store all printings for UI display
+              bestCard._all_printings = mappedPrintings; // Store mapped printings for UI display
             } else {
               console.log(`⚠️ Image comparison failed, using first printing`);
-              bestCard._all_printings = printings; // Still store printings for UI
+              console.log(`❌ Comparison response status: ${comparisonResponse.status}`);
+              try {
+                const errorText = await comparisonResponse.text();
+                console.log(`❌ Error response: ${errorText}`);
+              } catch (e) {
+                console.log(`❌ Could not read error response: ${e.message}`);
+              }
+              bestCard._all_printings = mappedPrintings; // Still store mapped printings for UI
             }
           } else {
             console.log(`📚 Only one printing found, using that`);
-            bestCard._all_printings = printings;
+            bestCard._all_printings = mappedPrintings;
           }
         } else {
           console.log(`⚠️ Failed to get printings, using original match`);
@@ -348,12 +389,6 @@ export default function App() {
         ai_colors: components.colors,
         ai_cmc: components.cmc,
         search_attempts: searchAttempts.length,
-        ai_top_matches: allResults.slice(0, 3).map(card => ({
-          name: card.name,
-          type_line: card.type_line,
-          mana_cost: card.mana_cost,
-          score: card._ai_score
-        })),
         exact_printing_found: bestCard._exact_printing_found || false,
         similarity_score: bestCard._similarity_score || null,
         all_printings: bestCard._all_printings || [],
@@ -393,18 +428,7 @@ export default function App() {
           <Text style={styles.ocrText}>AI CMC: {json.ai_cmc}</Text>
           <Text style={styles.ocrText}>AI P/T: {json.ai_power_toughness}</Text>
           <Text style={styles.ocrText}>Search Attempts: {json.search_attempts}</Text>
-          {json.ai_top_matches && json.ai_top_matches.length > 1 && (
-            <View style={{ marginTop: 16 }}>
-              <Text style={{ fontWeight: 'bold', fontSize: 15, marginBottom: 4 }}>Top Matches:</Text>
-              {json.ai_top_matches.map((match, idx) => (
-                <View key={idx} style={{ marginBottom: 6 }}>
-                  <Text style={{ fontSize: 14 }}>{idx + 1}. {match.name}</Text>
-                  <Text style={{ fontSize: 12, color: '#666' }}>{match.type_line} {match.mana_cost ? '| ' + match.mana_cost : ''}</Text>
-                  <Text style={{ fontSize: 12, color: '#999' }}>Score: {match.score}</Text>
-                </View>
-              ))}
-            </View>
-          )}
+
           {json.exact_printing_found && json.similarity_score !== null && (
             <View style={{ marginTop: 16 }}>
               <Text style={{ fontWeight: 'bold', fontSize: 15, marginBottom: 4 }}>Exact Printing Found:</Text>
@@ -415,13 +439,27 @@ export default function App() {
           )}
           {json.all_printings && json.all_printings.length > 0 && (
             <View style={{ marginTop: 16 }}>
-              <Text style={{ fontWeight: 'bold', fontSize: 15, marginBottom: 4 }}>All Printings Found:</Text>
-              {json.all_printings.map((printing, idx) => (
-                <View key={idx} style={{ marginBottom: 6 }}>
-                  <Text style={{ fontSize: 14 }}>{idx + 1}. {printing.set_name} #{printing.collector_number}</Text>
-                  <Image source={{ uri: printing.image_url }} style={styles.printingImage} />
-                </View>
-              ))}
+              <Text style={{ fontWeight: 'bold', fontSize: 15, marginBottom: 8 }}>All Printings Found ({json.all_printings.length}):</Text>
+              <View style={styles.printingsGrid}>
+                {json.all_printings.map((printing, idx) => (
+                  <View key={idx} style={styles.printingContainer}>
+                    {printing.image_url ? (
+                      <Image source={{ uri: printing.image_url }} style={styles.printingImage} />
+                    ) : (
+                      <View style={[styles.printingImage, { backgroundColor: '#ddd', justifyContent: 'center', alignItems: 'center' }]}>
+                        <Text style={{ color: '#666', fontSize: 12 }}>No Image</Text>
+                      </View>
+                    )}
+                    <Text style={styles.printingLabel}>{printing.set_name} #{printing.collector_number}</Text>
+                    <Text style={{ fontSize: 10, color: '#999', textAlign: 'center' }}>{printing.image_url ? 'Has Image' : 'No Image URL'}</Text>
+                    {json.exact_printing_found && printing.set_name === json.set_name && printing.collector_number === json.collector_number && (
+                      <View style={styles.similarityScore}>
+                        <Text style={styles.similarityText}>{json.similarity_score.toFixed(1)}%</Text>
+                      </View>
+                    )}
+                  </View>
+                ))}
+              </View>
             </View>
           )}
           {json.scanned_image && (
@@ -490,9 +528,40 @@ const styles = StyleSheet.create({
   },
   printingImage: {
     width: '100%',
-    aspectRatio: 1.2, // Adjust as needed for printing images
-    borderRadius: 4,
-    marginTop: 4,
+    aspectRatio: 1.2,
+    borderRadius: 8,
     backgroundColor: '#eee'
+  },
+  printingsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 8
+  },
+  printingContainer: {
+    width: '48%',
+    position: 'relative',
+    marginBottom: 12
+  },
+  printingLabel: {
+    fontSize: 12,
+    color: '#666',
+    textAlign: 'center',
+    marginTop: 4,
+    fontWeight: '500'
+  },
+  similarityScore: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+    borderRadius: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 4
+  },
+  similarityText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: 'bold'
   }
 });
