@@ -282,14 +282,15 @@ export default function App() {
             
             // Send the scanned image and all printing images to backend for comparison
             const imageComparisonData = {
-              scannedImage: img,
+              scannedImageUri: img, // This is the file URI from the device
               printings: printings.map(printing => ({
                 id: printing.id,
                 name: printing.name,
                 set_name: printing.set_name,
                 collector_number: printing.collector_number,
                 image_url: printing.image_uris?.normal || printing.image_uris?.small,
-                set_code: printing.set
+                set_code: printing.set,
+                image_uris: printing.image_uris
               }))
             };
             
@@ -308,14 +309,17 @@ export default function App() {
               bestCard.set_name = bestPrinting.set_name;
               bestCard.collector_number = bestPrinting.collector_number;
               bestCard.set = bestPrinting.set_code;
-              bestCard.image_uris = { normal: bestPrinting.image_url };
+              bestCard.image_uris = bestPrinting.image_uris;
               bestCard._exact_printing_found = true;
               bestCard._similarity_score = comparisonResult.similarity_score;
+              bestCard._all_printings = printings; // Store all printings for UI display
             } else {
               console.log(`⚠️ Image comparison failed, using first printing`);
+              bestCard._all_printings = printings; // Still store printings for UI
             }
           } else {
             console.log(`📚 Only one printing found, using that`);
+            bestCard._all_printings = printings;
           }
         } else {
           console.log(`⚠️ Failed to get printings, using original match`);
@@ -351,7 +355,9 @@ export default function App() {
           score: card._ai_score
         })),
         exact_printing_found: bestCard._exact_printing_found || false,
-        similarity_score: bestCard._similarity_score || null
+        similarity_score: bestCard._similarity_score || null,
+        all_printings: bestCard._all_printings || [],
+        scanned_image: img
       });
     } catch (e) {
       console.error('Scan error:', e);
@@ -405,6 +411,23 @@ export default function App() {
               <Text style={{ fontSize: 14 }}>Set: {json.set_name}</Text>
               <Text style={{ fontSize: 14 }}>Collector Number: {json.collector_number}</Text>
               <Text style={{ fontSize: 14 }}>Similarity Score: {json.similarity_score.toFixed(2)}%</Text>
+            </View>
+          )}
+          {json.all_printings && json.all_printings.length > 0 && (
+            <View style={{ marginTop: 16 }}>
+              <Text style={{ fontWeight: 'bold', fontSize: 15, marginBottom: 4 }}>All Printings Found:</Text>
+              {json.all_printings.map((printing, idx) => (
+                <View key={idx} style={{ marginBottom: 6 }}>
+                  <Text style={{ fontSize: 14 }}>{idx + 1}. {printing.set_name} #{printing.collector_number}</Text>
+                  <Image source={{ uri: printing.image_url }} style={styles.printingImage} />
+                </View>
+              ))}
+            </View>
+          )}
+          {json.scanned_image && (
+            <View style={{ marginTop: 16 }}>
+              <Text style={{ fontWeight: 'bold', fontSize: 15, marginBottom: 4 }}>Scanned Image:</Text>
+              <Image source={{ uri: json.scanned_image }} style={styles.preview} />
             </View>
           )}
         </View>
@@ -464,5 +487,12 @@ const styles = StyleSheet.create({
     fontSize: 12, 
     color: '#999', 
     fontStyle: 'italic' 
+  },
+  printingImage: {
+    width: '100%',
+    aspectRatio: 1.2, // Adjust as needed for printing images
+    borderRadius: 4,
+    marginTop: 4,
+    backgroundColor: '#eee'
   }
 });
