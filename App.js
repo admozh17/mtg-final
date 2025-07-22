@@ -38,7 +38,11 @@ export default function App() {
   const scanCard = async () => {
     if (!img) return;
     setLoading(true);
+    const startTime = Date.now();
+    
     try {
+      console.log(`\n🚀 === CARD SCAN STARTED === ${new Date().toISOString()}`);
+      
       const formData = new FormData();
       formData.append('card', {
         uri: img,
@@ -46,6 +50,7 @@ export default function App() {
         name: 'card.jpg',
       });
 
+      console.log(`📤 Sending image to backend... ${Date.now() - startTime}ms`);
       // Use your computer's LAN IP if testing on a real device!
       const aiResponse = await fetch('http://192.168.1.9:4000/scan', {
         method: 'POST',
@@ -58,6 +63,7 @@ export default function App() {
       const components = aiData.components;
       const cardType = aiData.card_type;
       
+      console.log(`✅ AI analysis completed: ${Date.now() - startTime}ms`);
       console.log('AI Parsed components:', components);
       console.log('Card type:', cardType);
       
@@ -65,7 +71,7 @@ export default function App() {
       let card = null;
       let searchAttempts = [];
       
-      console.log('\n🔍 === SCRYFALL API SEARCH STRATEGIES ===');
+      console.log(`\n🔍 === SCRYFALL API SEARCH STRATEGIES === ${Date.now() - startTime}ms`);
       console.log('📋 Using Claude AI parsed components for targeted searches');
       
       // Strategy 1: Use AI-extracted title with fuzzy search (most accurate)
@@ -165,18 +171,21 @@ export default function App() {
       
       console.log(`📊 Generated ${searchAttempts.length} search strategies from Claude AI components`);
       
-      // Run all search strategies and aggregate results
+      // Run search strategies with early termination for performance
       const allResults = [];
       const seenCardIds = new Set();
+      const searchStartTime = Date.now();
+      
       for (let i = 0; i < searchAttempts.length; i++) {
         const attempt = searchAttempts[i];
-        console.log(`\n🎯 --- Strategy ${i + 1}: ${attempt.strategy} ---`);
+        const strategyStartTime = Date.now();
+        console.log(`\n🎯 --- Strategy ${i + 1}: ${attempt.strategy} --- ${Date.now() - startTime}ms`);
         console.log('🔍 Query:', attempt.query);
         console.log('🌐 URL:', attempt.url);
         try {
           console.log('📡 Making Scryfall API request...');
           const response = await fetch(attempt.url);
-          console.log('📊 Response status:', response.status);
+          console.log(`📊 Response status: ${response.status} (${Date.now() - strategyStartTime}ms)`);
           if (response.ok) {
             const data = await response.json();
             let cards = [];
@@ -194,8 +203,28 @@ export default function App() {
             // Add unique cards to allResults
             for (const card of cards) {
               if (!seenCardIds.has(card.id)) {
+                console.log(`📋 Adding card: ${card.name} (ID: ${card.id})`);
                 allResults.push(card);
                 seenCardIds.add(card.id);
+              }
+            }
+            
+            // Early termination: only stop if we found a very high confidence match
+            if (cards.length > 0 && attempt.strategy.includes('AI Title fuzzy search')) {
+              const bestMatch = cards[0];
+              if (bestMatch.name && components.title) {
+                const titleWords = components.title.toLowerCase().split(' ').filter(word => word.length > 2);
+                const cardNameWords = bestMatch.name.toLowerCase().split(' ').filter(word => word.length > 2);
+                
+                // Check if at least 2 significant words match (more conservative)
+                const matchingWords = titleWords.filter(word => 
+                  cardNameWords.some(cardWord => cardWord.includes(word) || word.includes(cardWord))
+                );
+                
+                if (matchingWords.length >= 2) {
+                  console.log(`🎯 Early termination: Found very high-confidence match "${bestMatch.name}" with ${matchingWords.length} matching words: [${matchingWords.join(', ')}]`);
+                  break;
+                }
               }
             }
           } else {
@@ -209,6 +238,10 @@ export default function App() {
         }
       }
       
+      console.log(`\n📊 === SEARCH RESULTS SUMMARY ===`);
+      console.log(`🔍 Total unique cards found: ${allResults.length}`);
+      console.log(`📋 Cards: ${allResults.map(card => card.name).join(', ')}`);
+      
       if (allResults.length === 0) {
         console.log('\n❌ === ALL SEARCH STRATEGIES FAILED ===');
         console.log(`🔍 Tried ${searchAttempts.length} different search approaches`);
@@ -219,55 +252,133 @@ export default function App() {
       
       // Score each card by how well it matches the Claude-extracted fields
       function scoreCard(card) {
+        if (!card || !card.name) {
+          console.log(`⚠️ Invalid card object:`, card);
+          return { score: 0, maxPossibleScore: 0, percentageScore: 0 };
+        }
+        
         let score = 0;
-        // Title (fuzzy)
-        if (components.title && card.name && card.name.toLowerCase().replace(/[^a-z0-9]/g, '') === components.title.toLowerCase().replace(/[^a-z0-9]/g, '')) {
-          score += 3;
-        } else if (components.title && card.name && card.name.toLowerCase().includes(components.title.toLowerCase().split(' ')[0])) {
-          score += 1;
+        let maxPossibleScore = 0;
+        
+        // Title (most important - weighted heavily)
+        if (components.title && card.name) {
+          maxPossibleScore += 5;
+          const cleanTitle = components.title.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim();
+          const cleanCardName = card.name.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim();
+          
+          if (cleanCardName === cleanTitle) {
+            score += 5; // Exact match
+          } else if (cleanCardName.includes(cleanTitle) || cleanTitle.includes(cleanCardName)) {
+            score += 3; // Contains match
+          } else {
+            // Check word-by-word matching
+            const titleWords = cleanTitle.split(' ').filter(word => word.length > 2);
+            const cardWords = cleanCardName.split(' ').filter(word => word.length > 2);
+            const matchingWords = titleWords.filter(word => 
+              cardWords.some(cardWord => cardWord.includes(word) || word.includes(cardWord))
+            );
+            if (matchingWords.length >= titleWords.length * 0.7) {
+              score += 2; // 70% word match
+            } else if (matchingWords.length >= 1) {
+              score += 1; // At least one word matches
+            }
+          }
         }
-        // Mana cost
-        if (components.mana_cost && card.mana_cost && card.mana_cost.replace(/[^A-Z0-9{}]/g, '') === components.mana_cost.replace(/[^A-Z0-9{}]/g, '')) {
-          score += 2;
+        
+        // Mana cost (exact match only)
+        if (components.mana_cost && card.mana_cost) {
+          maxPossibleScore += 3;
+          const cleanManaCost = components.mana_cost.replace(/[^A-Z0-9{}]/g, '');
+          const cardManaCost = card.mana_cost.replace(/[^A-Z0-9{}]/g, '');
+          if (cardManaCost === cleanManaCost) {
+            score += 3;
+          }
         }
-        // Type line
-        if (components.type_line && card.type_line && card.type_line.toLowerCase().includes(components.type_line.toLowerCase().split('—')[0].trim())) {
-          score += 2;
+        
+        // Type line (partial match)
+        if (components.type_line && card.type_line) {
+          maxPossibleScore += 2;
+          const cleanTypeLine = components.type_line.toLowerCase().split('—')[0].trim();
+          const cardTypeLine = card.type_line.toLowerCase().split('—')[0].trim();
+          if (cardTypeLine.includes(cleanTypeLine) || cleanTypeLine.includes(cardTypeLine)) {
+            score += 2;
+          }
         }
-        // Oracle text
-        if (components.oracle_text && card.oracle_text && card.oracle_text.toLowerCase().includes(components.oracle_text.toLowerCase().split(' ')[0])) {
-          score += 1;
+        
+        // CMC (exact match)
+        if (components.cmc && card.cmc) {
+          maxPossibleScore += 1;
+          if (Number(card.cmc) === Number(components.cmc)) {
+            score += 1;
+          }
         }
-        // Power/toughness
+        
+        // Colors (exact match)
+        if (components.colors && card.colors) {
+          maxPossibleScore += 1;
+          if (card.colors.join('') === components.colors) {
+            score += 1;
+          }
+        }
+        
+        // Power/toughness (exact match)
         if (components.power_toughness && card.power && card.toughness) {
+          maxPossibleScore += 1;
           const pt = `${card.power}/${card.toughness}`;
-          if (pt === components.power_toughness) score += 1;
+          if (pt === components.power_toughness) {
+            score += 1;
+          }
         }
-        // Colors
-        if (components.colors && card.colors && card.colors.join('') === components.colors) {
-          score += 1;
-        }
-        // CMC
-        if (components.cmc && card.cmc && Number(card.cmc) === Number(components.cmc)) {
-          score += 1;
-        }
-        return score;
+        
+        // Calculate percentage score
+        const percentageScore = maxPossibleScore > 0 ? (score / maxPossibleScore) * 100 : 0;
+        return { score, maxPossibleScore, percentageScore };
       }
       
       // Rank all results
-      allResults.forEach(card => { card._ai_score = scoreCard(card); });
-      allResults.sort((a, b) => b._ai_score - a._ai_score);
-      const bestCard = allResults[0];
-      
-      console.log(`\n🎉 === CARD MATCHING COMPLETE ===`);
-      console.log(`🏆 Best match: ${bestCard.name} (score: ${bestCard._ai_score})`);
-      console.log(`📊 Top 3 matches:`);
-      allResults.slice(0, 3).forEach((card, i) => {
-        console.log(`  ${i + 1}. ${card.name} | ${card.type_line} | ${card.mana_cost || 'No mana cost'} | Score: ${card._ai_score}`);
+      console.log(`\n🔍 === SCORING ${allResults.length} CARDS ===`);
+      allResults.forEach((card, index) => { 
+        try {
+          console.log(`📋 Scoring card ${index + 1}/${allResults.length}: ${card.name}`);
+          const scoreResult = scoreCard(card);
+          card._ai_score = scoreResult.score;
+          card._ai_percentage = scoreResult.percentageScore;
+          console.log(`✅ ${card.name}: ${card._ai_score}/${card._ai_percentage.toFixed(1)}%`);
+        } catch (error) {
+          console.log(`❌ Error scoring card ${card.name}: ${error.message}`);
+          card._ai_score = 0;
+          card._ai_percentage = 0;
+        }
       });
       
+      // Filter out any invalid results and sort
+      const validResults = allResults.filter(card => card._ai_score !== undefined && card._ai_percentage !== undefined);
+      
+      if (validResults.length === 0) {
+        console.log('\n❌ === NO VALID RESULTS AFTER SCORING ===');
+        console.log(`🔍 Original results: ${allResults.length}`);
+        console.log(`📋 Claude AI extracted title: "${components.title}"`);
+        throw new Error('No valid cards found after scoring. This might indicate an issue with the AI extraction or scoring logic.');
+      }
+      
+      validResults.sort((a, b) => b._ai_percentage - a._ai_percentage);
+      const bestCard = validResults[0];
+      
+      console.log(`\n🎉 === CARD MATCHING COMPLETE === ${Date.now() - startTime}ms`);
+      console.log(`🏆 Best match: ${bestCard.name} (score: ${bestCard._ai_score}/${bestCard._ai_percentage.toFixed(1)}%)`);
+      console.log(`📊 Top 3 matches:`);
+      validResults.slice(0, 3).forEach((card, i) => {
+        console.log(`  ${i + 1}. ${card.name} | ${card.type_line} | ${card.mana_cost || 'No mana cost'} | Score: ${card._ai_score}/${card._ai_percentage.toFixed(1)}%`);
+      });
+      
+      // Check if the best match has sufficient confidence
+      if (bestCard._ai_percentage < 60) {
+        console.log(`⚠️ Best match has low confidence (${bestCard._ai_percentage.toFixed(1)}%), this might be incorrect`);
+        console.log(`📋 AI extracted: "${components.title}" | Found: "${bestCard.name}"`);
+      }
+      
       // Get all printings of the best match to find the exact artwork
-      console.log(`\n🖼️ === FINDING EXACT PRINTING ===`);
+      console.log(`\n🖼️ === FINDING EXACT PRINTING === ${Date.now() - startTime}ms`);
       console.log(`🔍 Getting all printings of: ${bestCard.name}`);
       
       try {
@@ -285,8 +396,9 @@ export default function App() {
           if (printings.length > 1) {
             console.log(`🖼️ Comparing scanned image with ${printings.length} different artworks...`);
             
-            // Convert the scanned image to base64 for comparison
-            console.log('🔄 Converting scanned image to base64...');
+            // Convert the scanned image to base64 for comparison (optimized for size)
+            const imageConversionStart = Date.now();
+            console.log(`🔄 Converting scanned image to base64... ${Date.now() - startTime}ms`);
             const scannedImageBase64 = await new Promise((resolve, reject) => {
               const xhr = new XMLHttpRequest();
               xhr.onload = function() {
@@ -303,7 +415,7 @@ export default function App() {
               xhr.send();
             });
             
-            console.log(`✅ Converted scanned image to base64, size: ${Math.round(scannedImageBase64.length / 1024)} KB`);
+            console.log(`✅ Converted scanned image to base64, size: ${Math.round(scannedImageBase64.length / 1024)} KB (${Date.now() - imageConversionStart}ms)`);
             
             // Send the scanned image and all printing images to backend for comparison
             const mappedPrintings = printings.map(printing => ({
@@ -328,6 +440,8 @@ export default function App() {
               printings: mappedPrintings
             };
             
+            const comparisonStart = Date.now();
+            console.log(`🖼️ Sending image comparison request... ${Date.now() - startTime}ms`);
             const comparisonResponse = await fetch('http://192.168.1.9:4000/compare-images', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -337,7 +451,7 @@ export default function App() {
             if (comparisonResponse.ok) {
               const comparisonResult = await comparisonResponse.json();
               const bestPrinting = comparisonResult.best_match;
-              console.log(`🎯 Best printing match: ${bestPrinting.set_name} #${bestPrinting.collector_number} (similarity: ${comparisonResult.similarity_score})`);
+              console.log(`🎯 Best printing match: ${bestPrinting.set_name} #${bestPrinting.collector_number} (similarity: ${comparisonResult.similarity_score}) (${Date.now() - comparisonStart}ms)`);
               
               // Update the card with the specific printing details
               bestCard.set_name = bestPrinting.set_name;
@@ -394,6 +508,8 @@ export default function App() {
         all_printings: bestCard._all_printings || [],
         scanned_image: img
       });
+      
+      console.log(`🎉 === SCAN COMPLETED === Total time: ${Date.now() - startTime}ms`);
     } catch (e) {
       console.error('Scan error:', e);
       Alert.alert('Error', `Could not identify card: ${e.message}`);
