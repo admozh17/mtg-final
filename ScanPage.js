@@ -52,6 +52,7 @@ export default function ScanPage() {
     let components = null;
     let searchAttempts = [];
     let bestCard = null;
+    let validResults = [];
     
     try {
       console.log(`\n🚀 === CARD SCAN STARTED === ${new Date().toISOString()}`);
@@ -269,24 +270,8 @@ export default function ScanPage() {
                 }
               }
               
-              // Early termination: only stop if we found a very high confidence match
-              if (cards.length > 0 && attempt.strategy.includes('AI Title fuzzy search')) {
-                const bestMatch = cards[0];
-                if (bestMatch.name && components.title) {
-                  const titleWords = components.title.toLowerCase().split(' ').filter(word => word.length > 2);
-                  const cardNameWords = bestMatch.name.toLowerCase().split(' ').filter(word => word.length > 2);
-                  
-                  // Check if at least 2 significant words match (more conservative)
-                  const matchingWords = titleWords.filter(word => 
-                    cardNameWords.some(cardWord => cardWord.includes(word) || word.includes(cardWord))
-                  );
-                  
-                  if (matchingWords.length >= 2) {
-                    console.log(`🎯 Early termination: Found very high-confidence match "${bestMatch.name}" with ${matchingWords.length} matching words: [${matchingWords.join(', ')}]`);
-                    break;
-                  }
-                }
-              }
+              // Continue searching through all strategies for better accuracy
+              // Removed early termination to ensure we find the best possible match
             } else {
               console.log(`❌ HTTP ${response.status}: ${response.statusText}`);
               if (response.status === 404) {
@@ -322,23 +307,29 @@ export default function ScanPage() {
           
           // Title (most important - weighted heavily)
           if (components.title && card.name) {
-            maxPossibleScore += 5;
+            maxPossibleScore += 8; // Increased weight for title
             const cleanTitle = components.title.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim();
             const cleanCardName = card.name.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim();
             
             if (cleanCardName === cleanTitle) {
-              score += 5; // Exact match
+              score += 8; // Exact match
             } else if (cleanCardName.includes(cleanTitle) || cleanTitle.includes(cleanCardName)) {
-              score += 3; // Contains match
+              score += 5; // Contains match
             } else {
-              // Check word-by-word matching
+              // Check word-by-word matching with more precision
               const titleWords = cleanTitle.split(' ').filter(word => word.length > 2);
               const cardWords = cleanCardName.split(' ').filter(word => word.length > 2);
               const matchingWords = titleWords.filter(word => 
                 cardWords.some(cardWord => cardWord.includes(word) || word.includes(cardWord))
               );
-              if (matchingWords.length >= titleWords.length * 0.7) {
-                score += 2; // 70% word match
+              
+              // More precise word matching
+              if (matchingWords.length >= titleWords.length * 0.9) {
+                score += 4; // 90% word match
+              } else if (matchingWords.length >= titleWords.length * 0.7) {
+                score += 3; // 70% word match
+              } else if (matchingWords.length >= titleWords.length * 0.5) {
+                score += 2; // 50% word match
               } else if (matchingWords.length >= 1) {
                 score += 1; // At least one word matches
               }
@@ -347,11 +338,11 @@ export default function ScanPage() {
           
           // Mana cost (exact match only)
           if (components.mana_cost && card.mana_cost) {
-            maxPossibleScore += 3;
+            maxPossibleScore += 4; // Increased weight for mana cost
             const cleanManaCost = components.mana_cost.replace(/[^A-Z0-9{}]/g, '');
             const cardManaCost = card.mana_cost.replace(/[^A-Z0-9{}]/g, '');
             if (cardManaCost === cleanManaCost) {
-              score += 3;
+              score += 4;
             }
           }
           
@@ -432,7 +423,7 @@ export default function ScanPage() {
         });
         
         // Check if the best match has sufficient confidence
-        if (bestCard._ai_percentage < 60) {
+        if (bestCard._ai_percentage < 40) {
           console.log(`⚠️ Best match has low confidence (${bestCard._ai_percentage.toFixed(1)}%), this might be incorrect`);
           console.log(`📋 AI extracted: "${components.title}" | Found: "${bestCard.name}"`);
         }
@@ -592,7 +583,14 @@ export default function ScanPage() {
         exact_printing_found: bestCard._exact_printing_found || false,
         similarity_score: bestCard._similarity_score || null,
         all_printings: bestCard._all_printings || [],
-        scanned_image: img
+        scanned_image: img,
+        top_matches: validResults.slice(0, 3).map(card => ({
+          name: card.name,
+          score: card._ai_score,
+          percentage: card._ai_percentage,
+          mana_cost: card.mana_cost,
+          type_line: card.type_line
+        }))
       });
       
       console.log(`🎉 === SCAN COMPLETED === Total time: ${Date.now() - startTime}ms`);
@@ -634,6 +632,22 @@ export default function ScanPage() {
           <Text style={styles.ocrText}>AI CMC: {json.ai_cmc}</Text>
           <Text style={styles.ocrText}>AI P/T: {json.ai_power_toughness}</Text>
           <Text style={styles.ocrText}>Search Attempts: {json.search_attempts}</Text>
+
+          {json.top_matches && json.top_matches.length > 1 && (
+            <View style={{ marginTop: 16 }}>
+              <Text style={{ fontWeight: 'bold', fontSize: 15, marginBottom: 8 }}>Top Matches:</Text>
+              {json.top_matches.map((match, idx) => (
+                <View key={idx} style={[styles.matchContainer, idx === 0 && styles.bestMatch]}>
+                  <Text style={[styles.matchName, idx === 0 && styles.bestMatchText]}>
+                    {idx + 1}. {match.name} ({match.percentage.toFixed(1)}%)
+                  </Text>
+                  <Text style={styles.matchDetails}>
+                    {match.mana_cost} • {match.type_line}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
 
           {json.exact_printing_found && json.similarity_score !== null && (
             <View style={{ marginTop: 16 }}>
@@ -778,5 +792,32 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 12,
     fontWeight: 'bold'
+  },
+  matchContainer: {
+    backgroundColor: '#f8f9fa',
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 8,
+    borderLeftWidth: 4,
+    borderLeftColor: '#dee2e6'
+  },
+  bestMatch: {
+    backgroundColor: '#e8f5e8',
+    borderLeftColor: '#28a745'
+  },
+  matchName: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#495057',
+    marginBottom: 4
+  },
+  bestMatchText: {
+    color: '#155724',
+    fontWeight: 'bold'
+  },
+  matchDetails: {
+    fontSize: 12,
+    color: '#6c757d',
+    fontStyle: 'italic'
   }
 }); 
