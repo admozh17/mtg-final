@@ -40,6 +40,11 @@ export default function App() {
     setLoading(true);
     const startTime = Date.now();
     
+    // Initialize variables for both database and AI analysis paths
+    let components = null;
+    let searchAttempts = [];
+    let bestCard = null;
+    
     try {
       console.log(`\n🚀 === CARD SCAN STARTED === ${new Date().toISOString()}`);
       
@@ -58,24 +63,71 @@ export default function App() {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
 
-      if (!aiResponse.ok) throw new Error('AI analysis failed');
+      if (!aiResponse.ok) throw new Error('Backend analysis failed');
       const aiData = await aiResponse.json();
-      const components = aiData.components;
-      const cardType = aiData.card_type;
       
-      console.log(`✅ AI analysis completed: ${Date.now() - startTime}ms`);
-      console.log('AI Parsed components:', components);
-      console.log('Card type:', cardType);
+      console.log(`✅ Backend analysis completed: ${Date.now() - startTime}ms`);
+      console.log('Response source:', aiData.source);
+      console.log('Full response:', JSON.stringify(aiData, null, 2));
       
-      // Try multiple targeted search strategies using AI-parsed components
-      let card = null;
-      let searchAttempts = [];
+      // Validate response structure
+      if (!aiData.success) {
+        throw new Error(aiData.error || 'Backend analysis failed');
+      }
       
-      console.log(`\n🔍 === SCRYFALL API SEARCH STRATEGIES === ${Date.now() - startTime}ms`);
-      console.log('📋 Using Claude AI parsed components for targeted searches');
+      // Handle database results (direct matches)
+      if (aiData.source === 'database' && aiData.matches && aiData.matches.length > 0) {
+        console.log(`🎯 Database found ${aiData.matches_found} direct matches`);
+        
+        // Use the best database match
+        const bestMatch = aiData.matches[0];
+        bestCard = bestMatch; // Set bestCard for consistency
+        console.log(`🏆 Best database match: ${bestMatch.name} (confidence: ${bestMatch.confidence})`);
+        
+        // Set the result directly from database
+        setJson({
+          name: bestMatch.name,
+          mana_cost: bestMatch.mana_cost || '',
+          type_line: bestMatch.type_line || '',
+          oracle_text: bestMatch.oracle_text || '',
+          colors: bestMatch.colors || '',
+          color_identity: bestMatch.color_identity || '',
+          set_name: bestMatch.set_name || '',
+          collector_number: bestMatch.collector_number || '',
+          rarity: bestMatch.rarity || '',
+          artist: bestMatch.artist || '',
+          image_uris: bestMatch.image_uris || {},
+          source: 'database',
+          confidence: bestMatch.confidence,
+          match_type: bestMatch.match_type,
+          scan_time: aiData.scan_time,
+          scanned_image: img
+        });
+        
+        console.log(`🎉 === DATABASE SCAN COMPLETED === Total time: ${Date.now() - startTime}ms`);
+        return;
+      }
       
-      // Strategy 1: Use AI-extracted title with fuzzy search (most accurate)
-      if (components.title && components.title.length >= 3) {
+      // Handle AI analysis results (need to search database)
+      if (aiData.source === 'ai_analysis') {
+        console.log('🤖 === ENTERING AI ANALYSIS PATH ===');
+        components = aiData.components;
+        const cardType = aiData.card_type;
+        
+        console.log('AI Parsed components:', components);
+        console.log('Card type:', cardType);
+        
+        // Continue with the existing search logic for AI analysis results
+        console.log(`\n🔍 === SCRYFALL API SEARCH STRATEGIES === ${Date.now() - startTime}ms`);
+        
+        // Try multiple targeted search strategies using AI-parsed components
+        let card = null;
+        searchAttempts = [];
+        
+        console.log('📋 Using Claude AI parsed components for targeted searches');
+        
+        // Strategy 1: Use AI-extracted title with fuzzy search (most accurate)
+        if (components.title && components.title.length >= 3) {
         const cleanTitle = components.title
           .replace(/[^\w\s]/g, ' ')
           .replace(/\s+/g, ' ')
@@ -362,7 +414,7 @@ export default function App() {
       }
       
       validResults.sort((a, b) => b._ai_percentage - a._ai_percentage);
-      const bestCard = validResults[0];
+      bestCard = validResults[0];
       
       console.log(`\n🎉 === CARD MATCHING COMPLETE === ${Date.now() - startTime}ms`);
       console.log(`🏆 Best match: ${bestCard.name} (score: ${bestCard._ai_score}/${bestCard._ai_percentage.toFixed(1)}%)`);
@@ -483,26 +535,52 @@ export default function App() {
         console.log(`❌ Error getting printings: ${error.message}`);
       }
       
+      console.log('🤖 === AI ANALYSIS PATH COMPLETED ===');
+      console.log('bestCard at end of AI analysis:', bestCard?.name || 'null');
+      } // End of AI analysis block
+      
+      // Debug: Check if we're in an unexpected state
+      if (!bestCard && aiData.source !== 'database') {
+        console.error('❌ === UNEXPECTED STATE ===');
+        console.error('aiData.source:', aiData.source);
+        console.error('aiData:', JSON.stringify(aiData, null, 2));
+        throw new Error('Unexpected response from backend. Please try again.');
+      }
+      
+      // Validate that we have a valid bestCard before proceeding
+      if (!bestCard) {
+        console.error('❌ === NO VALID CARD FOUND ===');
+        console.error('bestCard is null or undefined');
+        console.error('components:', components);
+        console.error('searchAttempts:', searchAttempts);
+        throw new Error('No valid card found after analysis. Please try again with a clearer image.');
+      }
+      
+      console.log('✅ === VALIDATION PASSED ===');
+      console.log('bestCard:', bestCard.name);
+      console.log('components:', components?.title || 'N/A');
+      console.log('searchAttempts:', searchAttempts?.length || 0);
+      
       setJson({
-        name: bestCard.name,
-        mana_cost: bestCard.mana_cost,
-        type_line: bestCard.type_line,
-        oracle_text: bestCard.oracle_text,
-        colors: bestCard.colors,
-        color_identity: bestCard.color_identity,
-        set_name: bestCard.set_name,
-        collector_number: bestCard.collector_number,
-        rarity: bestCard.rarity,
-        artist: bestCard.artist,
-        image_uris: bestCard.image_uris,
-        ai_title: components.title,
-        ai_mana_cost: components.mana_cost,
-        ai_type_line: components.type_line,
-        ai_oracle_text: components.oracle_text,
-        ai_power_toughness: components.power_toughness,
-        ai_colors: components.colors,
-        ai_cmc: components.cmc,
-        search_attempts: searchAttempts.length,
+        name: bestCard.name || 'Unknown Card',
+        mana_cost: bestCard.mana_cost || '',
+        type_line: bestCard.type_line || '',
+        oracle_text: bestCard.oracle_text || '',
+        colors: bestCard.colors || '',
+        color_identity: bestCard.color_identity || '',
+        set_name: bestCard.set_name || '',
+        collector_number: bestCard.collector_number || '',
+        rarity: bestCard.rarity || '',
+        artist: bestCard.artist || '',
+        image_uris: bestCard.image_uris || {},
+        ai_title: components?.title || '',
+        ai_mana_cost: components?.mana_cost || '',
+        ai_type_line: components?.type_line || '',
+        ai_oracle_text: components?.oracle_text || '',
+        ai_power_toughness: components?.power_toughness || '',
+        ai_colors: components?.colors || '',
+        ai_cmc: components?.cmc || '',
+        search_attempts: searchAttempts?.length || 0,
         exact_printing_found: bestCard._exact_printing_found || false,
         similarity_score: bestCard._similarity_score || null,
         all_printings: bestCard._all_printings || [],
