@@ -2,6 +2,7 @@
 
 # dependencies
 /node_modules
+**/node_modules
 /.pnp
 .pnp.js
 
@@ -77,3 +78,25 @@ temp/
 *.gif
 *.bmp
 *.tiff
+
+# Python virtual environments
+venv/
+env/
+.venv/
+.env/
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Log files
+*.log
+
+# Cache files
+.cache/
+*.cache
+
+# Upload directories
+uploads/

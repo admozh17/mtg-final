@@ -1,0 +1,10 @@
+# Computer Vision Engine Requirements
+opencv-python>=4.8.0
+numpy>=1.24.0
+pillow>=10.0.0
+imagehash>=4.3.0
+pytesseract>=0.3.10
+scikit-image>=0.21.0
+scipy>=1.11.0
+shapely>=2.0.0
+requests>=2.31.0

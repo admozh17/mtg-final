@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python:*)",
+      "Bash(sqlite3:*)",
+      "Bash(node:*)",
+      "Bash(curl:*)",
+      "Bash(npm install:*)",
+      "Bash(lsof:*)",
+      "Bash(ls:*)",
+      "Bash(sudo:*)",
+      "Bash(mkdir:*)",
+      "Bash(rm:*)",
+      "Bash(touch:*)",
+      "Bash(npx expo start:*)",
+      "Bash(pkill:*)",
+      "Bash(sed:*)",
+      "Bash(cp:*)"
+    ],
+    "deny": []
+  }
+}

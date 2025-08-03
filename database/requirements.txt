@@ -1,0 +1,6 @@
+# Database layer requirements
+requests>=2.31.0
+pillow>=10.0.0
+imagehash>=4.3.0
+numpy>=1.24.0
+sqlite3
